@@ -13,6 +13,14 @@ WORKDIR /smanga-adonis
 RUN npm install
 RUN npm run build
 
+FROM base AS web-builder
+
+WORKDIR /smanga-web
+COPY package*.json ./
+RUN npm install
+COPY . .
+RUN npm run build-docker
+
 FROM base
 
 ENV S6_SERVICES_GRACETIME=30000 \
@@ -29,7 +37,7 @@ COPY --from=builder /smanga-adonis/build /app/adonis
 COPY --from=builder /smanga-adonis/prisma /app/adonis/prisma
 COPY --from=builder /smanga-adonis/data-example/config/smanga.json /app/adonis/smanga.json
 COPY --from=builder /smanga-adonis/data-example/file /app/adonis/file
-COPY ./dist/docker /app/smanga-website
+COPY --from=web-builder /smanga-web/dist/docker /app/smanga-website
 
 RUN apk add --no-cache \
         bash \
