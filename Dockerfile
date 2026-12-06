@@ -3,7 +3,7 @@ FROM node:22-alpine3.22 AS base
 FROM base AS prepare
 
 RUN apk add git python3
-RUN git clone https://github.com/lkw199711/smanga-adonis.git /smanga-adonis
+RUN git clone https://github.com/SAENE/smanga-adonis.git /smanga-adonis
 RUN rm -rf \
         /smanga-adonis/.git
 
