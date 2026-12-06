@@ -1,9 +1,15 @@
 FROM node:22-alpine3.22 AS base
 
+ARG ALPINE_MIRROR=mirrors.aliyun.com
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+
+RUN sed -i "s|dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories && \
+    npm config set registry "${NPM_REGISTRY}"
+
 FROM base AS prepare
 
-RUN apk add git python3
-RUN git clone https://github.com/SAENE/smanga-adonis.git /smanga-adonis
+RUN apk add --no-cache git python3
+RUN git clone --depth=1 -b main https://github.com/SAENE/smanga-adonis.git /smanga-adonis
 RUN rm -rf \
         /smanga-adonis/.git
 
@@ -17,7 +23,8 @@ FROM base AS web-builder
 
 WORKDIR /smanga-web
 COPY package*.json ./
-RUN npm install
+RUN sed -i 's|https://registry.npmjs.org|https://registry.npmmirror.com|g' package-lock.json && \
+    npm install
 COPY . .
 RUN npm run build-docker
 
