@@ -1,0 +1,13 @@
+.git
+.github
+.vs
+.cahce
+node_modules
+dist
+dist_electron
+docs
+docs-5.5
+doc
+img
+scripts
+*.log
