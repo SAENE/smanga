@@ -1,5 +1,5 @@
 import { computed, createApp, h, ref, nextTick, type Component } from 'vue'
-import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
+import { createRouter, createMemoryHistory, RouterView, useRoute } from 'vue-router'
 import pinia from '@/store/pinia'
 import { config, userConfig } from '@/store'
 import { preferencesStore, type ShellTheme } from '@/store/preferences'
@@ -7,7 +7,6 @@ import useBrowseStore from '@/store/browse'
 import useCollectStore from '@/views/collect/collect-store'
 import i18n from '@/i18n'
 import { registerDirectives } from '@/utils/directives'
-import TagList from '@/themes/pages/tag-list.vue'
 import CollectA from '@/themes/theme-a/pages/collect.vue'
 import CollectB from '@/themes/theme-b/pages/collect.vue'
 import CollectD from '@/themes/theme-d/pages/collect.vue'
@@ -35,14 +34,23 @@ const Library = {
     h(ChapterItem, { item: { ...fixtureChapter, updateTime: new Date(fixtureChapter.updateTime).toLocaleString() } }),
   ]),
 }
+const MangaDetail = {
+  setup() {
+    const route = useRoute()
+    return () => h('div', {
+      class: 'test-manga-detail',
+      'data-manga-id': route.params.mangaId ?? route.query.mangaId,
+    }, 'Manga detail')
+  },
+}
 const pages: Record<string, Component> = {
-  tags: TagList, a: CollectA, b: CollectB, d: CollectD, library: Library,
-  legacy: LegacyCollect, legacyTags: LegacyTagList,
+  a: CollectA, b: CollectB, d: CollectD, library: Library,
+  legacy: LegacyCollect,
   coverSettings: CoverSettings,
   readerAdmin: ReaderSettings,
   reader: { render: () => h('div', [h(ReaderQuality), h(ReaderImage, { file: 'chapter-page.png', lazy: false })]) },
   readerPreferences: { render: () => h('div', [h(ReaderQuality, { preference: true }), h(ReaderImage, { file: 'chapter-page.png', lazy: false })]) },
-  management: RouterView,
+  route: RouterView,
   legacyServer: LegacyServer,
 }
 const current = ref('library')
@@ -54,6 +62,8 @@ const router = createRouter({
   history: createMemoryHistory(),
   routes: [
     { path: '/', name: 'fixture', component: Library },
+    { path: '/tag-list', name: 'tag-list', component: LegacyTagList },
+    { path: '/manga-info', name: 'manga-info', component: MangaDetail },
     {
       path: '/t',
       component: {
@@ -63,6 +73,8 @@ const router = createRouter({
         },
       },
       children: [
+        { path: 'tags', name: 't-tag-list', component: ThemeBridge, props: { page: 'tag-list' } },
+        { path: 'manga/:mangaId', name: 't-manga-info', component: MangaDetail },
         { path: 'manage', name: 't-manage', component: ThemeBridge, props: { page: 'manage' } },
         ...managementSections.map(section => ({
           path: 'manage/' + section, name: 't-manage-' + section,
@@ -104,13 +116,23 @@ Object.assign(window, {
   showServerReaderProfile(defaultProfile: string, enabled: number, customWidth: number, customQuality: number) {
     applyReaderCompressionConfig({ defaultProfile, enabled, customWidth, customQuality })
   },
+  async showTagRoute(theme: ShellTheme, mobile: boolean) {
+    preferencesStore.setShellTheme(theme)
+    config.isMobile = mobile
+    userConfig.openNewTab = false
+    await router.push(theme === 'Legacy' ? '/tag-list' : '/t/tags')
+    current.value = 'route'
+  },
+  backFromDetail() {
+    router.back()
+  },
   async showManagement(theme: ShellTheme, section: string, mobile: boolean, dark = true) {
     preferencesStore.setShellTheme(theme)
     preferencesStore.setColorTheme(dark ? 'dark' : 'light')
     preferencesStore.setThemeDColor(dark ? 'dark' : 'blue')
     config.isMobile = mobile
     await router.push(section ? '/t/manage/' + section : '/t/manage')
-    current.value = 'management'
+    current.value = 'route'
   },
   estimateCompressionSize,
   bumpCoverEpoch() {
