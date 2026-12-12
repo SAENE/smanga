@@ -294,7 +294,8 @@ export function useAutoPageSize(
 			Number(toValue(options.bottomReserve)),
 			Number(toValue(options.estimatedItemHeight)),
 		],
-		() => {
+		([kind], [previousKind]) => {
+			if (kind !== previousKind) autoPageSize.value = 0
 			largestItemHeight = 0
 			measurementReady.value = false
 			scheduleMeasure(0)
