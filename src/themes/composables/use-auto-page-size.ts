@@ -13,10 +13,14 @@ import type { PageSizeKind } from './use-page-size'
 
 export interface AutoPageSizeOptions {
 	kind?: MaybeRefOrGetter<PageSizeKind>
+	/** Header used as a stable anchor even if tools above the list mount later. */
+	layoutHeader?: Ref<HTMLElement | null>
 	/** Space kept for the pager below the list, in CSS pixels. */
 	bottomReserve?: MaybeRefOrGetter<number>
 	/** Expected row height used before real list data exists. */
 	estimatedItemHeight?: MaybeRefOrGetter<number>
+	/** The card/list styles define the row height independently of loaded data. */
+	useItemEstimate?: boolean
 	maxPageSize?: number
 }
 
@@ -168,7 +172,7 @@ export function useAutoPageSize(
 			return
 		}
 
-		const children = Array.from(element.children).filter(
+		const children = options.useItemEstimate ? [] : Array.from(element.children).filter(
 			(child): child is HTMLElement =>
 				child instanceof HTMLElement && getComputedStyle(child).display !== 'none',
 		)
@@ -197,9 +201,10 @@ export function useAutoPageSize(
 			? Math.max(1, Math.min(...rects.map(rect => rect.width)))
 			: estimatedWidth
 		const configuredItemHeight = Number(toValue(options.estimatedItemHeight))
+		const rootFontSize = finitePixel(getComputedStyle(document.documentElement).fontSize) || 10
 		const fallbackItemHeight = Number.isFinite(configuredItemHeight) && configuredItemHeight > 0
 			? configuredItemHeight
-			: 96
+			: options.useItemEstimate ? 9.6 * rootFontSize : 96
 		const safeHeight = kind === 'manga'
 			? Math.max(renderedHeight, renderedWidth * 4 / 3 + 82)
 			: Math.max(renderedHeight, fallbackItemHeight)
@@ -209,10 +214,14 @@ export function useAutoPageSize(
 		const viewportBottom = window.visualViewport?.height || window.innerHeight
 		const elementTop = element.getBoundingClientRect().top
 		const scrollPortRect = scrollPort?.getBoundingClientRect()
-		const layoutTop = Math.max(elementTop, scrollPortRect?.top || 0)
+		const header = options.layoutHeader?.value
+		const headerRect = header?.getBoundingClientRect()
+		const contentTop = headerRect?.bottom ?? elementTop
+		// Use the top at rest so mounting the batch toolbar above a static header cannot shift the first row.
+		const scrollOffset = header ? (scrollPort?.scrollTop ?? window.scrollY) : 0
+		const layoutTop = Math.max(contentTop + scrollOffset, scrollPortRect?.top || 0)
 		const layoutBottom = Math.min(viewportBottom, scrollPortRect?.bottom || viewportBottom)
 		const layoutHeight = Math.max(0, layoutBottom - layoutTop)
-		const rootFontSize = finitePixel(getComputedStyle(document.documentElement).fontSize) || 10
 		const configuredReserve = Number(toValue(options.bottomReserve))
 		const bottomReserve = Number.isFinite(configuredReserve) && configuredReserve >= 0
 			? configuredReserve
@@ -254,12 +263,14 @@ export function useAutoPageSize(
 		if (typeof ResizeObserver !== 'undefined') {
 			resizeObserver = new ResizeObserver(() => scheduleMeasure(120))
 			resizeObserver.observe(element)
+			const header = options.layoutHeader?.value
+			if (header) resizeObserver.observe(header)
 			if (observedScrollPort && observedScrollPort !== element) {
 				resizeObserver.observe(observedScrollPort)
 			}
 		}
 
-		if (typeof MutationObserver !== 'undefined') {
+		if (!options.useItemEstimate && typeof MutationObserver !== 'undefined') {
 			mutationObserver = new MutationObserver(() => scheduleMeasure(0))
 			mutationObserver.observe(element, { childList: true, subtree: true })
 		}
@@ -270,7 +281,11 @@ export function useAutoPageSize(
 		scheduleMeasure(120)
 	}
 
-	watch(container, () => nextTick(connectObservers), { flush: 'post' })
+	watch(
+		[container, () => options.layoutHeader?.value],
+		() => nextTick(connectObservers),
+		{ flush: 'post' },
+	)
 	watch(
 		() => [
 			currentKind(options.kind),
