@@ -27,6 +27,8 @@ export interface AutoPageSizeOptions {
 	useLayoutViewport?: boolean
 	/** Expected row height used before real list data exists. */
 	estimatedItemHeight?: MaybeRefOrGetter<number>
+	/** Minimum rows for a list that can scroll beyond the initial viewport. */
+	minRows?: MaybeRefOrGetter<number>
 	/** Manga title display preference, resolved against the available grid height. */
 	mangaTitlePreference?: Ref<MobileMangaTitleLines>
 	/** Use the estimate until there is a rendered card to measure. */
@@ -276,7 +278,9 @@ export function useAutoPageSize(
 		const rowHeight = options.preferMeasuredRowHeight && largestMeasuredHeight > 0
 			? largestMeasuredHeight
 			: Math.max(largestEstimatedHeight, largestMeasuredHeight)
-		const rows = countFittingRows(usableHeight, rowHeight, rowGap)
+		const requestedMinRows = toValue(options.minRows) ?? 1
+		const minimumRows = Number.isFinite(requestedMinRows) ? Math.max(1, Math.floor(requestedMinRows)) : 1
+		const rows = Math.max(minimumRows, countFittingRows(usableHeight, rowHeight, rowGap))
 		const maxPageSize = Math.max(columns, options.maxPageSize || (kind === 'manga' ? 120 : 200))
 		const calculatedPageSize = Math.min(maxPageSize, columns * rows)
 
@@ -284,6 +288,7 @@ export function useAutoPageSize(
 		// 会触发无限重载（收藏页章节 Tab 实测为 3/4 循环）；相差 1 不改变可见
 		// 行数，保持原容量即可。
 		const keepPreviousSize = !footer && !options.useItemEstimate && autoPageSize.value > 0
+			&& autoPageSize.value >= Math.min(maxPageSize, minimumRows * columns)
 			&& Math.abs(calculatedPageSize - autoPageSize.value) <= 1
 		if (!keepPreviousSize) autoPageSize.value = calculatedPageSize
 		measurementReady.value = true
@@ -337,6 +342,7 @@ export function useAutoPageSize(
 			preferencesStore.chapterPageSize,
 			Number(toValue(options.bottomReserve)),
 			Number(toValue(options.estimatedItemHeight)),
+			toValue(options.minRows),
 			options.mangaTitlePreference?.value,
 		],
 		() => {

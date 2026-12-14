@@ -50,7 +50,8 @@
       </div>
     </div>
 
-    <div class="tm-tag-list-results">
+    <div class="tm-tag-list-results"
+      v-list-swipe="{ page, pageSize, total, disabled: loading || !tagIds, pageChange }">
       <BatchToolbar
         v-if="selectedTagIds.length"
         :batch="batch"
@@ -202,6 +203,7 @@ const { list: mangaList, count: total, page, pageSize, pageSizes, loading, pageC
   cacheKey: themeListKeys.route('tag-list'),
   container: gridRef,
   layoutHeader: headerRef,
+  minRows: () => (window.innerWidth < 768 || mobileHeaderActions?.value) ? 3 : 1,
   useItemEstimate: true,
   immediate: Boolean(selectedTagIds.value.length),
   loader: async ({ pageSize }) => {
@@ -564,8 +566,11 @@ function refreshBatch() {
     padding: 1.6rem;
   }
   .tm-tag-list-grid {
-    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 1.2rem;
   }
+}
+@media (max-width: 48rem) {
+  .tm-tag-list-grid { gap: 0.8rem; }
 }
 </style>

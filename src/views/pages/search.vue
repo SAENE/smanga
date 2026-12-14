@@ -32,7 +32,7 @@
     </template>
 
     <div ref="listStart" aria-hidden="true" />
-    <div class="touch-dom">
+    <div class="touch-dom" v-list-swipe="{ page, pageSize: activePageSize || defaultPageSize, total: count, disabled: loading || !searched, pageChange: page_change }">
       <div v-if="tab === 'manga'" ref="listRef" class="search-grid">
         <MangaCard
           v-for="item in list" v-batch-item="batch.item('manga', item)"

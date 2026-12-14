@@ -1,4 +1,14 @@
 {
+  "pagination": {
+    "label": "Pagination",
+    "previous": "Prev",
+    "next": "Next",
+    "backBy": "Go back {count} pages",
+    "forwardBy": "Go forward {count} pages",
+    "pageNumber": "Page number",
+    "total": "{count} pages total",
+    "jump": "Go"
+  },
   "tagFilter": {
     "defaultMode": "Default tag matching mode",
     "union": "Union (match any tag)",

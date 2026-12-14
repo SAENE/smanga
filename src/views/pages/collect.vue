@@ -34,7 +34,7 @@
     </template>
 
     <div ref="listStart" aria-hidden="true" />
-    <div class="touch-dom">
+    <div class="touch-dom" v-list-swipe="{ page, pageSize, total: count, disabled: loading, pageChange }">
       <div v-if="tab === 'manga'" ref="listRef" class="collect-grid">
         <div
           v-for="item in list" v-batch-item="batch.item('collect', item)"

@@ -48,6 +48,7 @@ export interface UseListPageOptions<T> {
 	bottomReserve?: MaybeRefOrGetter<number>
 	/** Row-height model used while the real list is still behind the skeleton. */
 	estimatedItemHeight?: MaybeRefOrGetter<number>
+	minRows?: MaybeRefOrGetter<number>
 }
 
 /**
@@ -70,6 +71,7 @@ export function useListPage<T = any>(options: UseListPageOptions<T>) {
 			useItemEstimate: options.useItemEstimate,
 			bottomReserve: options.bottomReserve,
 			estimatedItemHeight: options.estimatedItemHeight,
+			minRows: options.minRows,
 		})
 		: undefined
 	const autoPageSize = autoSizing?.autoPageSize

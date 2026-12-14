@@ -76,19 +76,21 @@
       </MangaInfiniteList>
       <template v-else>
         <div ref="gridStart" aria-hidden="true" />
-        <div ref="gridRef" class="tb-grid">
-          <t-manga-card
-            v-for="m in list" v-batch-item="batch.item('manga', m)"
-            :key="m.mangaId"
-            :item="m"
-            variant="B"
-            :meta="`${m.chapterCount || 0} 章节`"
-            @click="goMangaInfo(m)"
-            @contextmenu="openThemeContextMenu($event, 'manga', m)"
-          />
+        <div class="touch-dom" v-list-swipe="{ page, pageSize, total, disabled: loading || continuous, pageChange }">
+          <div ref="gridRef" class="tb-grid">
+            <t-manga-card
+              v-for="m in list" v-batch-item="batch.item('manga', m)"
+              :key="m.mangaId"
+              :item="m"
+              variant="B"
+              :meta="`${m.chapterCount || 0} 章节`"
+              @click="goMangaInfo(m)"
+              @contextmenu="openThemeContextMenu($event, 'manga', m)"
+            />
+          </div>
+          <list-skeleton v-if="loading" />
+          <div v-if="list.length === 0 && !loading" class="tb-empty">暂无漫画</div>
         </div>
-        <list-skeleton v-if="loading" />
-        <div v-if="list.length === 0 && !loading" class="tb-empty">暂无漫画</div>
         <div ref="gridEnd" class="manga-list-pagination">
           <media-pager
             v-if="!loading"

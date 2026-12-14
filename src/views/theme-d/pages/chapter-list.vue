@@ -46,7 +46,7 @@
           :owner-manga-id="mangaId ?? 0"
           :refresh="refreshBatch"
         />
-        <div ref="listRef" class="td-chapter-grid">
+        <div ref="listRef" class="td-chapter-grid" v-list-swipe="{ page, pageSize, total, disabled: loading || !infoReady, pageChange: onPageChange }">
           <t-chapter-item
             v-for="(ch, idx) in chapterList" v-batch-item="batch.item('chapter', ch)"
             :key="ch.chapterId"

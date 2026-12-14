@@ -4,7 +4,7 @@ import pinia from '@/store/pinia'
 import { config, userConfig } from '@/store'
 import userApi from '@/api/account'
 import { useSessionStore } from '@/store/session'
-import { preferencesStore, type ShellTheme } from '@/store/preferences'
+import { preferencesStore, type MangaListLayout, type ShellTheme } from '@/store/preferences'
 import i18n from '@/i18n'
 import { registerDirectives } from '@/utils/directives'
 import { normalizeTagMatchMode, normalizeUserConfigPayload } from '@/utils/user-config'
@@ -57,6 +57,7 @@ const router = createRouter({
         { path: 'history', name: 't-history', component: ThemeBridge, props: { page: 'history' }, meta: { mobileHeaderActions: 'full' } },
         { path: 'bookmark', name: 't-bookmark', component: ThemeBridge, props: { page: 'bookmark' }, meta: { mobileHeaderActions: 'full' } },
         { path: 'collect', name: 't-collect', component: ThemeBridge, props: { page: 'collect' }, meta: { mobileHeaderActions: 'full' } },
+        { path: 'manga/:mangaId/chapters', name: 't-chapter-list', component: ThemeBridge, props: { page: 'chapter-list' } },
         { path: 'manga/:mangaId', name: 't-manga-info', component: MangaDetail },
       ],
     },
@@ -91,6 +92,19 @@ Object.assign(window, {
     userConfig.order = 'updateTimeDesc'
     await router.push(`/media/${mediaId}`)
     current.value = 'route'
+  },
+  async showChapterRoute(theme: ShellTheme, mangaId: number) {
+    preferencesStore.setShellTheme(theme)
+    config.isMobile = true
+    userConfig.chapterOrder = 'number'
+    await router.push({ name: 't-chapter-list', params: { mangaId } })
+    current.value = 'route'
+  },
+  setMangaListLayout(layout: MangaListLayout) {
+    preferencesStore.setMangaListLayout(layout)
+  },
+  setPageTurningReverse(reverse: boolean) {
+    userConfig.pageTurningReverse = reverse
   },
   async showUserSettings() {
     await router.push({ name: 't-user-setting' })

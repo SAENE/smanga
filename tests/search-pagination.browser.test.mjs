@@ -180,7 +180,7 @@ test('search pagination and state restoration', { timeout: 120_000 }, async t =>
       node.value = ${JSON.stringify(value)}
       node.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true }))
     })()`)
-    const nextPage = '.media-pager__compact button:last-child, .media-pager .btn-next'
+    const nextPage = '.media-pager__button[aria-label="下一页"], .media-pager .btn-next'
     const firstResult = (selector, title) => evaluateUntil(
       'document.querySelector(' + JSON.stringify(selector) + ')?.textContent.trim() === ' + JSON.stringify(title),
       title + ' did not render as the first result',
@@ -200,8 +200,9 @@ test('search pagination and state restoration', { timeout: 120_000 }, async t =>
       await firstResult(selector, `${text} ${type} ${(page - 1) * size + 1}`)
       await evaluateUntil(
         `(() => {
-          const pager = document.querySelector('.media-pager__status, .el-pager .is-active')
-          return parseInt(pager?.textContent, 10) === ${page}
+          const input = document.querySelector('.media-pager__input')
+          const activePage = document.querySelector('.el-pager .is-active')
+          return Number(input?.value ?? activePage?.textContent) === ${page}
         })()`,
         'Search pager did not show page ' + page,
       )
@@ -424,6 +425,22 @@ test('search pagination and state restoration', { timeout: 120_000 }, async t =>
         await evaluateUntil(`document.querySelector('${header} h1').textContent === '搜索' && !document.querySelector('${searchChapter}')`, 'Clearing the filter did not reset the results')
         assert.equal(searchCalls().length, beforeClear)
       }
+    })
+    await t.test('a mobile horizontal swipe advances search results by one page', async () => {
+      await viewport(390, 680)
+      await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+      const text = 'Swipe'
+      await showSearch('A', text, true)
+      await firstResult(searchManga, 'Swipe manga 1')
+      const size = Number(searchCalls().at(-1).pageSize)
+      const y = await evaluate(`Math.round(document.querySelector('${searchManga}').parentElement.getBoundingClientRect().top + 35)`)
+      const before = searchCalls().length
+      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 105, y }] })
+      await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 66, y }] })
+      await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 16, y }] })
+      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await waitForSearch(searchManga, text, 'manga', 2, size)
+      assert.deepEqual(searchRequestsSince(before), [[text, 'manga', 2, size]])
     })
   } catch (error) {
     t.diagnostic(String(error.stack || error))

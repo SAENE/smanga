@@ -131,12 +131,19 @@ function fixtureServer(outDir, requests, tagFixture, feedFixture, detailFixture)
           ...fixtureManga, mangaId: 2780, mediaId: 1, chapterCount: directoryChapters.length,
           describe: detailFixture.description, availability: detailFixture.availability, metas: [], tags,
         })
+      } else if (/^manga\/279[0-2]$/.test(endpoint)) {
+        return json({ ...fixtureManga, mangaId: Number(endpoint.split('/')[1]), mediaId: 1, chapterCount: 60 })
       } else if (endpoint === 'chapter-first' && params.mangaId === '2780') {
         return json(directoryChapters[0])
       } else if (endpoint === 'chapter' && params.mangaId === '2780') {
         list = params.order.endsWith('Desc') ? directoryChapters.toReversed() : directoryChapters
         list = list.map(chapter => ({ ...chapter, latest: directoryLatests.get(chapter.chapterId) ?? null }))
         count = list.length
+      } else if (endpoint === 'chapter' && Number(params.mangaId) >= 2790) {
+        count = 60
+        list = slice(count, id => ({
+          ...fixtureChapter, chapterId: id + 28000, mangaId: Number(params.mangaId), chapterName: 'Page chapter ' + id,
+        }))
       } else if (endpoint === 'history/batch-read' && request.method === 'POST') {
         let body = ''
         for await (const chunk of request) body += chunk
@@ -205,7 +212,7 @@ function fixtureServer(outDir, requests, tagFixture, feedFixture, detailFixture)
           await delay(200)
           return json(null, 503)
         }
-        count = params.keyWord ? 1 : isFeedLibrary ? feedMangaCount : 60
+        count = params.keyWord ? 1 : isFeedLibrary ? feedMangaCount : params.mediaId === '79' ? 160 : 60
         list = slice(count, id => ({
           ...fixtureManga, mangaId: isFeedLibrary ? 300 + id : id,
           mangaName: params.mediaId === '78' && id === 1 ? '一部用来验证手机显示和分页容量的长标题漫画'.repeat(4) : `Volume ${id}`,
@@ -337,7 +344,24 @@ test('manga, tag, and collection pages in Chrome', { timeout: 120_000 }, async t
     const tagCalls = () => calls('tags-manga')
     const modernManga = '.tm-tag-list-grid .t-manga-card__name'
     const nextTagPage = '.media-pager__button[aria-label="下一页"], .media-pager .btn-next'
-    const currentTagPage = () => evaluate('(document.querySelector(".media-pager__status")?.textContent.trim().split("/")[0].trim() || document.querySelector(".el-pager .is-active")?.textContent.trim())')
+    const pagerPage = 'document.querySelector(".media-pager__input")?.value ?? document.querySelector(".el-pager .is-active")?.textContent.trim()'
+    const currentTagPage = () => evaluate(pagerPage)
+    const waitForPage = page => evaluateUntil(`(${pagerPage}) === '${page}'`, 'Pager did not show page ' + page)
+    const swipe = (selector, dx, dy, clickAfter = false) => evaluate(`(() => {
+      const target = document.querySelector(${JSON.stringify(selector)})
+      function dispatch(type, x, y) {
+        const touch = new Touch({ identifier: 1, target, clientX: x, clientY: y })
+        const event = new TouchEvent(type, {
+          bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [touch], changedTouches: [touch],
+        })
+        return !target.dispatchEvent(event)
+      }
+      dispatch('touchstart', 160, 200)
+      const movePrevented = dispatch('touchmove', 160 + ${dx}, 200 + ${dy})
+      dispatch('touchend', 160 + ${dx}, 200 + ${dy})
+      const clickPrevented = ${clickAfter} && !target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+      return { movePrevented, clickPrevented }
+    })()`)
     const showTags = (theme, mobile = true) => evaluate(`window.showTagRoute('${theme}', ${mobile})`)
     const tagModeSwitch = '.tm-tag-list-match .el-switch__core'
     const tagModeLabel = () => evaluate(`document.querySelector('${tagModeSwitch} .el-switch__inner')?.textContent.trim()`)
@@ -1227,6 +1251,7 @@ test('manga, tag, and collection pages in Chrome', { timeout: 120_000 }, async t
           let port = pager.parentElement
           while (!['auto', 'scroll'].includes(getComputedStyle(port).overflowY)) port = port.parentElement
           const nav = document.querySelector('[class$="-mobile-nav-bar"]')
+          const compact = pager.querySelector('.media-pager__compact')
           return {
             overflowY: port.scrollHeight - port.clientHeight,
             overflowX: port.scrollWidth - port.clientWidth,
@@ -1236,12 +1261,18 @@ test('manga, tag, and collection pages in Chrome', { timeout: 120_000 }, async t
             navHeight: nav?.offsetHeight || 0,
             gridHeight: grid.offsetHeight,
             cards: grid.children.length,
+            compactHeight: compact?.getBoundingClientRect().height,
+            compactLimit: parseFloat(getComputedStyle(document.documentElement).fontSize) * 3.6,
+            compactOverflow: compact && compact.scrollWidth - compact.clientWidth,
           }
         })()`)
         measurements.push({ theme, width, height, ...geometry })
       }
       assert.ok(measurements.every(({ overflowY, overflowX }) => overflowY <= 0 && overflowX <= 0), JSON.stringify(measurements))
-      assert.ok(measurements.filter(({ width }) => width === 390).every(({ cards }) => cards === 9), JSON.stringify(measurements))
+      assert.ok(measurements.filter(({ width }) => width === 390).every(
+        ({ cards, compactHeight, compactLimit, compactOverflow }) =>
+          cards === 9 && compactHeight <= compactLimit && compactOverflow <= 0,
+      ), JSON.stringify(measurements))
     })
 
     await t.test('a manually selected manga page size is retained across layouts', async () => {
@@ -1477,6 +1508,162 @@ test('manga, tag, and collection pages in Chrome', { timeout: 120_000 }, async t
       assert.equal(await tagModeLabel(), '交集')
       tagFixture.defaultMode = undefined
       await evaluate('window.signOut()')
+    })
+
+    await t.test('compact pagination steps five pages, clamps at the ends, and restores invalid input', async () => {
+      await viewport(390, 815)
+      await evaluate('window.setMangaListLayout("paged")')
+      await evaluate("window.showMangaRoute('A', true, true, 79)")
+      await waitForPage(1)
+      const input = '.media-pager__input'
+      const back = '.media-pager__button[aria-label="快退 5 页"]'
+      const forward = '.media-pager__button[aria-label="快进 5 页"]'
+      const total = await evaluate('Number(document.querySelector(".media-pager__status").textContent.slice(1))')
+      assert.ok(total > 11)
+      assert.equal(await evaluate(`document.querySelector('${back}').disabled`), true)
+      await click(forward)
+      await waitForPage(6)
+      await click(forward)
+      await waitForPage(11)
+      await click(back)
+      await waitForPage(6)
+      assert.deepEqual(calls('manga').filter(call => call.mediaId === '79').slice(-3).map(call => call.page), ['6', '11', '6'])
+
+      const jump = async number => {
+        await change(input, String(number))
+        await evaluate('document.querySelector(".media-pager__jump").requestSubmit()')
+      }
+      const before = calls('manga').length
+      await jump('1.5')
+      await waitForPage(6)
+      assert.equal(await evaluate(`(() => {
+        const field = document.querySelector('${input}')
+        field.focus({ preventScroll: true })
+        field.select()
+        return document.activeElement === field
+      })()`), true, 'Page input did not receive focus')
+      await send('Input.insertText', { text: 'abc' })
+      assert.equal(await evaluate(`document.activeElement === document.querySelector('${input}')`), true, 'Page input lost focus before blur')
+      await evaluate(`document.querySelector('${input}').blur()`)
+      await waitForPage(6)
+      await jump(total + 1)
+      await waitForPage(6)
+      assert.equal(calls('manga').length, before)
+
+      await jump(total - 1)
+      await waitForPage(total - 1)
+      await click(forward)
+      await waitForPage(total)
+      assert.equal(await evaluate(`document.querySelector('${forward}').disabled`), true)
+      assert.equal(await evaluate('document.querySelector(\'.media-pager__button[aria-label="下一页"]\').disabled'), true)
+      await jump(2)
+      await waitForPage(2)
+      await click(back)
+      await waitForPage(1)
+      assert.equal(await evaluate(`document.querySelector('${back}').disabled`), true)
+    })
+
+    await t.test('mobile tag results keep three columns and at least three rows beneath a large tag cloud', async () => {
+      for (const [theme, height] of [['A', 680], ['B', 815], ['D', 680], ['D', 815]]) {
+        await viewport(390, height)
+        await showTags(theme)
+        await evaluateUntil('document.querySelectorAll(".tm-tag-chip").length === 205', 'The tag cloud did not load')
+        if (!await evaluate('document.querySelector(".tm-tag-chip--active") !== null')) await click('.tm-tag-chip')
+        await evaluateUntil('document.querySelectorAll(".tm-tag-list-grid .t-manga-card").length >= 9', theme + ' did not fit nine tag results')
+        const rows = await evaluate(`Object.values([...document.querySelectorAll('.tm-tag-list-grid .t-manga-card')]
+          .reduce((rows, card) => {
+            const y = Math.round(card.getBoundingClientRect().top)
+            rows[y] = (rows[y] ?? 0) + 1
+            return rows
+          }, {}))`)
+        assert.ok(rows.length >= 3)
+        assert.deepEqual(rows.slice(0, 3), [3, 3, 3])
+        assert.ok(Number(tagCalls().at(-1).pageSize) >= 9)
+      }
+      await click('.tm-tag-filter-bar__clear')
+    })
+
+    await t.test('manga list swipes honor direction and ignore vertical, control and continuous interactions', async () => {
+      const manga = '.manga-list-controls .touch-dom .t-manga-card'
+      await viewport(390, 815)
+      for (const [theme, id] of [['A', 80], ['B', 81], ['D', 82]]) {
+        await evaluate(`window.showMangaRoute('${theme}', true, true, ${id})`)
+        await waitForPage(1)
+        const requestCount = () => calls('manga').filter(call => call.mediaId === String(id)).length
+        if (theme === 'A') {
+          const before = requestCount()
+          assert.equal((await swipe(manga, -22, 100)).movePrevented, false)
+          await swipe(manga, -42, 4)
+          await evaluate(`(() => {
+            const root = document.querySelector('.manga-list-controls .touch-dom')
+            const button = document.createElement('button')
+            button.id = 'swipe-test-button'
+            root.append(button)
+            const strip = document.createElement('div')
+            strip.id = 'swipe-test-strip'
+            strip.style.cssText = 'width: 40px; overflow-x: auto'
+            strip.innerHTML = '<div style="width: 200px; height: 20px"></div>'
+            root.append(strip)
+          })()`)
+          for (const control of ['#swipe-test-button', '#swipe-test-strip div', '.media-pager__input']) {
+            assert.equal((await swipe(control, -100, 4)).movePrevented, false)
+          }
+          await evaluate('document.querySelector("#swipe-test-button").remove(); document.querySelector("#swipe-test-strip").remove()')
+          await delay(180)
+          assert.equal(requestCount(), before)
+        }
+        assert.deepEqual(await swipe(manga, -100, 4, true), { movePrevented: true, clickPrevented: true })
+        await waitForPage(2)
+        await swipe(manga, 100, 4)
+        await waitForPage(1)
+        await evaluate('window.setPageTurningReverse(true)')
+        await swipe(manga, 100, 4)
+        await waitForPage(2)
+        await swipe(manga, -100, 4)
+        await waitForPage(1)
+        await evaluate('window.setPageTurningReverse(false)')
+      }
+
+      await evaluate('window.setMangaListLayout("infinite")')
+      const feedCard = '.manga-infinite-list .t-manga-card'
+      await evaluateUntil(`Boolean(document.querySelector('${feedCard}'))`, 'Continuous manga list did not load')
+      const before = calls('manga').length
+      assert.equal((await swipe(feedCard, -100, 4)).movePrevented, false)
+      await delay(180)
+      assert.equal(calls('manga').length, before)
+      await evaluate('window.setMangaListLayout("paged")')
+    })
+
+    await t.test('chapter, tag, history, bookmark and collection result surfaces swipe to the next page', async () => {
+      await viewport(390, 680)
+      for (const [index, theme] of ['A', 'B', 'D'].entries()) {
+        const mangaId = 2790 + index
+        await evaluate(`window.showChapterRoute('${theme}', ${mangaId})`)
+        await waitForPage(1)
+        await swipe(`.t-chapter-item--${theme}`, -100, 4)
+        await waitForPage(2)
+        assert.equal(calls('chapter').findLast(call => call.mangaId === String(mangaId)).page, '2')
+      }
+
+      for (const [name, card, endpoint] of [
+        ['History', '.history-page .touch-dom .t-history-item', 'history'],
+        ['Bookmark', '.bookmark-page .touch-dom .t-bookmark-item', 'bookmark'],
+        ['Collect', '.collect-page .touch-dom .collect-card', 'collect-manga'],
+      ]) {
+        await evaluate(`window.show${name}Route('A', true)`)
+        await waitForPage(1)
+        await swipe(card, -100, 4)
+        await waitForPage(2)
+        assert.equal(calls(endpoint).at(-1).page, '2')
+      }
+
+      await showTags('A')
+      await evaluateUntil('document.querySelectorAll(".tm-tag-chip").length === 205', 'Tags did not render')
+      await click('.tm-tag-chip')
+      await waitForPage(1)
+      await swipe(modernManga, -100, 4)
+      await waitForPage(2)
+      assert.equal(tagCalls().at(-1).page, '2')
     })
   } catch (error) {
     t.diagnostic(String(error.stack || error))

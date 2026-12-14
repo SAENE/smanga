@@ -27,7 +27,7 @@
     </template>
 
     <div ref="listStart" aria-hidden="true" />
-    <div class="touch-dom">
+    <div class="touch-dom" v-list-swipe="{ page, pageSize, total: count, disabled: loading, pageChange }">
       <div ref="listRef" class="bookmark-page-list">
         <BookmarkItem
           v-for="item in list" v-batch-item="batch.item('bookmark', item)"
