@@ -73,8 +73,8 @@ export default defineConfig(({command, mode}): UserConfig => {
     // 输出目录
     build: {
       outDir: getOutputDir(env),
-      // 开发环境使用sourcemap
-      sourcemap: !isProduction,
+      // 仅开发环境使用sourcemap，避免 docker/baota 生产包打入 .map
+      sourcemap: isDevelopment,
       // 构建优化配置
       rollupOptions: {
         // 分割代码

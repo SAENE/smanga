@@ -12,7 +12,8 @@ FROM base AS prepare
 RUN apk add --no-cache git python3
 RUN git clone --depth=1 -b main https://github.com/SAENE/smanga-adonis.git /smanga-adonis
 RUN rm -rf \
-        /smanga-adonis/.git
+        /smanga-adonis/.git && \
+    node --input-type=commonjs -e 'const fs=require("fs"),path=require("path"),dir="/smanga-adonis/data-example/file";if(fs.existsSync(dir)){const apks=fs.readdirSync(dir).filter(n=>n.toLowerCase().endsWith(".apk")).sort((a,b)=>{const pa=(a.match(/\d+/g)||[]).map(Number),pb=(b.match(/\d+/g)||[]).map(Number);for(let i=0;i<Math.max(pa.length,pb.length);i++){const d=(pb[i]||0)-(pa[i]||0);if(d)return d}return b.localeCompare(a)});for(const old of apks.slice(1))fs.unlinkSync(path.join(dir,old))}'
 
 FROM prepare AS builder
 
@@ -56,8 +57,14 @@ RUN apk add --no-cache \
         s6-overlay
 
 RUN cd /app/adonis && \
-    npm ci --omit=dev && \
-    npm run prisma:generate && \
+    npm ci --omit=dev --no-audit --no-fund --no-cache && \
+    rm -rf /root/.npm /tmp/* \
+        node_modules/.prisma \
+        node_modules/@prisma/client/runtime/*.wasm && \
+    find node_modules -type f -name '*.map' -delete && \
+    { [ ! -d node_modules/swagger-ui-dist ] || find node_modules/swagger-ui-dist -mindepth 1 \
+        ! -name 'package.json' ! -name 'swagger-ui.css' ! -name 'swagger-ui-bundle.js' -delete; } && \
+    node --input-type=commonjs -e 'const fs=require("fs"),path=require("path"),crypto=require("crypto"),seen=new Map();const walk=d=>{if(!fs.existsSync(d))return;for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);if(e.isDirectory()){walk(p);continue}if(!e.isFile())continue;const s=fs.statSync(p);if(s.size<1048576)continue;const h=crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex"),prev=seen.get(h);if(!prev)seen.set(h,{p,ino:s.ino});else if(prev.ino!==s.ino){fs.unlinkSync(p);fs.linkSync(prev.p,p)}}};walk("node_modules/@prisma/engines");walk("node_modules/prisma")' && \
     mkdir cache
 
 RUN addgroup -S smanga -g 918 && \
