@@ -1,5 +1,5 @@
 import { onBeforeUnmount, ref } from 'vue'
-import imageApi from '@/api/image'
+import imageApi, { CoverTooLargeError } from '@/api/image'
 import type { ResourceAvailability } from '@/type/availability'
 import type { metaType } from '@/type/meta'
 
@@ -36,7 +36,7 @@ export function useMangaImages() {
       })
       return signal?.aborted ? '' : src || ''
     } catch (error) {
-      if (!signal?.aborted) console.warn('漫画图片加载失败', error)
+      if (!signal?.aborted && !(error instanceof CoverTooLargeError)) console.warn('漫画图片加载失败', error)
       return ''
     }
   }
@@ -45,7 +45,7 @@ export function useMangaImages() {
     try {
       return await imageApi.getCover({ kind: 'manga', id, file, version, signal }) || ''
     } catch (error) {
-      if (signal?.aborted) return ''
+      if (signal?.aborted || error instanceof CoverTooLargeError) return ''
       throw error
     }
   }

@@ -9,6 +9,7 @@ export interface CoverCompressionConfig {
 	maxWidth: number
 	maxHeight: number
 	quality: number
+	maxCoverMB?: number
 	cacheEnabled?: number
 	cacheMaxMB?: number
 	cacheEpoch: number
@@ -27,5 +28,5 @@ export const coverCompressionSignature = computed(() => {
 	const spec = profile === 'custom'
 		? [config.maxWidth, config.maxHeight, config.quality]
 		: profile === 'original' ? null : Object.values(coverPresets[profile])
-	return JSON.stringify([profile, spec, config.cacheEpoch])
+	return JSON.stringify([profile, spec, config.cacheEpoch, config.maxCoverMB ?? 2])
 })

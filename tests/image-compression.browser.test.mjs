@@ -37,9 +37,9 @@ async function eventually(check, message) {
   assert.fail(message)
 }
 
-function fixtureServer(outDir, requests) {
+function fixtureServer(outDir, requests, coverFixture) {
   const config = {
-    coverCompress: { enabled: 0, profile: 'balanced', maxWidth: 480, maxHeight: 720, quality: 75, cacheEnabled: 1, cacheMaxMB: 1024, cacheEpoch: 1 },
+    coverCompress: { enabled: 0, profile: 'balanced', maxWidth: 480, maxHeight: 720, quality: 75, maxCoverMB: 2, cacheEnabled: 1, cacheMaxMB: 1024, cacheEpoch: 1 },
     imageCompress: { enabled: 0, defaultProfile: 'balanced', customWidth: 1200, customQuality: 75 },
   }
   let operation
@@ -56,6 +56,21 @@ function fixtureServer(outDir, requests) {
       const json = (data, status = 200) => response.writeHead(status, {
         'content-type': 'application/json',
       }).end(JSON.stringify({ code: status, data }))
+      if (endpoint === 'image/cover/manga/903') await coverFixture.pending
+      if (endpoint === 'image/cover/manga/904') return json(null, 503)
+      if (/^image\/cover\/manga\/(901|902|906)$/.test(endpoint)) {
+        const id = Number(endpoint.split('/').at(-1))
+        const size = (id === 901 ? 8.5 : 6.25) * 1024 * 1024
+        const maxBytes = config.coverCompress.maxCoverMB * 1024 * 1024
+        if (params.force === '1') await delay(350)
+        else if (maxBytes > 0 && size > maxBytes) {
+          const result = { code: 413, message: '封面图片过大', size, maxBytes }
+          return response.writeHead(413, {
+            'content-type': 'application/json', 'X-Cover-Too-Large': '1',
+            ...(id !== 902 && { 'X-Cover-Size': String(size) }),
+          }).end(JSON.stringify(result))
+        }
+      }
       if (endpoint === 'image' || endpoint.startsWith('image/cover/')) {
         response.writeHead(200, { 'content-type': 'image/png' }).end(pixel)
         return
@@ -172,7 +187,8 @@ test('image compression and management dark mode', { timeout: 180_000 }, async t
   const outDir = join(temp, 'site')
   const profile = join(temp, 'browser')
   const requests = []
-  const server = fixtureServer(outDir, requests)
+  const coverFixture = { pending: null }
+  const server = fixtureServer(outDir, requests, coverFixture)
   let browser
   let debuggerSession
   try {
@@ -421,6 +437,92 @@ test('image compression and management dark mode', { timeout: 180_000 }, async t
       assert.deepEqual(errors, [], errors.join('\n'))
       await evaluate("window.showManagement('A', 'server', false, false, true)")
       await evaluateUntil('!document.documentElement.classList.contains("smanga-dark-ui")', 'Light mode did not reset the global dialog theme')
+    })
+    await t.test('oversized covers show a reusable placeholder and allow manual loading without opening the card', async () => {
+      await show('coverSettings')
+      const enabled = '.cover-compression-settings input[type=checkbox]'
+      const limit = '.cover-compression-settings input[max="100"]'
+      const submit = '.cover-compression-settings button[type=submit]'
+      await evaluateUntil(`document.querySelector('${submit}')?.disabled === false && !document.querySelector('fieldset')?.disabled`, 'Cover limit settings did not load')
+      assert.equal(await evaluate(`document.querySelector('${limit}').value`), '2')
+      if (await evaluate(`document.querySelector('${enabled}').checked`)) await click(enabled)
+      await change(limit, '2')
+      await click(submit)
+      await evaluateUntil(`!document.querySelector('fieldset')?.disabled && !document.querySelector('${enabled}').checked`, 'Cover settings were not saved')
+      const oversized = '.t-cover__oversized'
+      const showProtected = (theme, dark) => evaluate(`window.showProtectedCovers('${theme}', ${dark})`)
+      for (const theme of ['A', 'B', 'D']) {
+        for (const [width, dark] of [[320, false], [390, true]]) {
+          await show('library')
+          await viewport(width, 680)
+          await showProtected(theme, dark)
+          await evaluateUntil('document.querySelectorAll(".test-protected-covers .t-cover__oversized").length === 2', 'Oversized placeholders did not render')
+          assert.match(await evaluate('document.querySelector(\'[data-cover-id="901"] .t-cover__oversized\').textContent'), /封面过大.*8\.5 MB.*加载封面/s)
+          assert.match(await evaluate('document.querySelector(\'[data-cover-id="902"] .t-cover__oversized\').textContent'), /6\.3 MB/)
+          assert.equal(await evaluate(`[...document.querySelectorAll('${oversized}')].every(overlay => {
+            const cover = overlay.parentElement.getBoundingClientRect()
+            const button = overlay.querySelector('button')
+            const bounds = button.getBoundingClientRect()
+            return bounds.left >= cover.left && bounds.right <= cover.right &&
+              bounds.top >= cover.top && bounds.bottom <= cover.bottom &&
+              overlay.scrollWidth <= overlay.clientWidth && overlay.scrollHeight <= overlay.clientHeight &&
+              !overlay.parentElement.style.backgroundImage.includes('blob:')
+          })`), true, `${theme} ${width}px dark=${dark} placeholder overflow`)
+          assert.equal(calls('image/cover/manga/901').length, 1)
+          assert.equal(calls('image/cover/manga/902').length, 1)
+        }
+      }
+      const button = '[data-cover-id="901"] .t-cover__oversized button'
+      await click(button)
+      await evaluateUntil(`document.querySelector('${button}')?.disabled === true && document.querySelector('${button}').textContent.includes('加载中')`, 'Manual loading feedback did not show')
+      await evaluateUntil('Boolean(document.querySelector(\'[data-cover-id="901"] .t-cover[style*=blob]\'))', 'Forced cover did not render')
+      assert.equal(calls('image/cover/manga/901').at(-1).force, '1')
+      assert.equal(calls('image/cover/manga/901').length, 2)
+      assert.equal(await evaluate('document.querySelector(".test-protected-covers").dataset.clicks'), '0')
+      await click('[data-cover-id="901"] .t-manga-card__name')
+      assert.equal(await evaluate('document.querySelector(".test-protected-covers").dataset.clicks'), '1')
+
+      await show('library')
+      await showProtected('A', false)
+      await evaluateUntil('Boolean(document.querySelector(\'[data-cover-id="901"] .t-cover[style*=blob]\')) && Boolean(document.querySelector(\'[data-cover-id="902"] .t-cover__oversized\'))', 'Cover state was not restored from memory')
+      assert.equal(calls('image/cover/manga/901').length, 2)
+      assert.equal(calls('image/cover/manga/902').length, 1)
+      assert.deepEqual(await evaluate('window.requestCover(906, true)'), { size: 6.25 * 1024 * 1024 })
+      assert.equal(calls('image/cover/manga/906').length, 1)
+      assert.equal(await evaluate('window.requestCover(904)'), '')
+      assert.equal(calls('image/cover/manga/904').length, 1)
+
+      await show('coverSettings')
+      await evaluateUntil(`document.querySelector('${limit}')?.value === '2' && !document.querySelector('fieldset')?.disabled`, 'Cover settings did not reopen')
+      assert.equal(await evaluate(`document.querySelector('${enabled}').checked`), false)
+      await change(limit, '101')
+      assert.equal(await evaluate(`document.querySelector('${submit}').disabled`), true)
+      await change(limit, '10')
+      await click(submit)
+      await eventually(() => calls('serve-config').some(call => call.method === 'PUT' && call.body.value?.maxCoverMB === 10 && call.body.value.enabled === 0), 'The limit was not saved while compression was disabled')
+      await evaluateUntil('!document.querySelector("fieldset")?.disabled', 'The limit save did not finish')
+      await showProtected('D', true)
+      await evaluateUntil('document.querySelectorAll(".test-protected-covers .t-cover[style*=blob]").length === 2', 'Raising the limit did not refresh blocked covers')
+      assert.deepEqual(calls('image/cover/manga/902').map(call => call.force), [undefined, undefined])
+      assert.equal(calls('image/cover/manga/901').length, 3)
+    })
+
+    await t.test('a blocked cover request cannot occupy the reader image scheduler', async () => {
+      await evaluate('window.setCoverConcurrency(1)')
+      const { promise, resolve: release } = Promise.withResolvers()
+      coverFixture.pending = promise
+      try {
+        await evaluate('void (window.isolatedCoverRequest = window.requestCover(903))')
+        await eventually(() => calls('image/cover/manga/903').length === 1, 'The slow cover did not start')
+        await show('isolatedReader')
+        await eventually(() => calls('image').some(call => call.body?.file === 'isolated-reader.png'), 'Reader request was blocked behind the cover')
+        await evaluateUntil('Boolean(document.querySelector("img[src^=blob]"))', 'Reader image did not render while the cover was pending')
+      } finally {
+        release()
+        coverFixture.pending = null
+        await evaluate('window.setCoverConcurrency(3)')
+      }
+      assert.match(await evaluate('window.isolatedCoverRequest'), /^blob:/)
     })
   } catch (error) {
     t.diagnostic(String(error.stack || error))

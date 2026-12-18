@@ -1,12 +1,19 @@
 <template>
 	<div ref="rootEl" :class="['t-cover', `t-cover--${variant}`]" :style="styleObj">
 		<slot />
+		<div v-if="oversizedBytes !== null" class="t-cover__oversized">
+			<span>{{ $t('option.compression.coverTooLarge') }}</span>
+			<span v-if="oversizedBytes > 0" class="t-cover__size">{{ (oversizedBytes / 1048576).toFixed(1) }} MB</span>
+			<button type="button" :disabled="loadingForced" @pointerdown.stop @click.stop.prevent="load(true)">
+				{{ $t(loadingForced ? 'option.compression.coverLoading' : 'option.compression.loadCover') }}
+			</button>
+		</div>
 	</div>
 </template>
 
 <script lang="ts" setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import imageApi from '@/api/image'
+import imageApi, { CoverTooLargeError } from '@/api/image'
 import { coverCompressionSignature } from '@/utils/cover-compression'
 
 const props = withDefaults(
@@ -29,6 +36,8 @@ const props = withDefaults(
 
 const rootEl = ref<HTMLElement | null>(null)
 const src = ref<string>('')
+const oversizedBytes = ref<number | null>(null)
+const loadingForced = ref(false)
 let observer: IntersectionObserver | null = null
 let requestController: AbortController | null = null
 let loadSequence = 0
@@ -37,9 +46,10 @@ function cancelLoad() {
 	loadSequence++
 	requestController?.abort()
 	requestController = null
+	loadingForced.value = false
 }
 
-async function load() {
+async function load(force = false) {
 	cancelLoad()
 	if (!props.file && !props.coverId) {
 		src.value = ''
@@ -50,6 +60,7 @@ async function load() {
 	const sequence = loadSequence
 	const controller = new AbortController()
 	requestController = controller
+	loadingForced.value = force
 
 	try {
 		const options = {
@@ -58,19 +69,30 @@ async function load() {
 			signal: controller.signal,
 		}
 		const nextSrc = props.coverKind
-			? await imageApi.getCover({ ...options, kind: props.coverKind, id: props.coverId, version: props.coverVersion })
+			? await imageApi.getCover({ ...options, kind: props.coverKind, id: props.coverId, version: props.coverVersion, force })
 			: await imageApi.get(options)
 		if (sequence === loadSequence && file === props.file) {
+			if (force && !nextSrc) return
 			src.value = nextSrc
+			oversizedBytes.value = null
 			observer?.disconnect()
 			observer = null
 		}
 	} catch (error) {
-		if (!(error instanceof Error) || error.name !== 'AbortError') {
+		if (sequence !== loadSequence) return
+		if (error instanceof CoverTooLargeError) {
+			src.value = ''
+			oversizedBytes.value = error.size
+			observer?.disconnect()
+			observer = null
+		} else if (!(error instanceof Error) || error.name !== 'AbortError') {
 			console.warn('封面加载失败', error)
 		}
 	} finally {
-		if (requestController === controller) requestController = null
+		if (requestController === controller) {
+			requestController = null
+			loadingForced.value = false
+		}
 	}
 }
 
@@ -80,7 +102,7 @@ function startObserving() {
 	observer = new IntersectionObserver((entries) => {
 		for (const e of entries) {
 			if (e.isIntersecting) {
-				if (!src.value && !requestController) void load()
+				if (!src.value && oversizedBytes.value === null && !requestController) void load()
 			} else if (!src.value) {
 				cancelLoad()
 			}
@@ -104,12 +126,14 @@ watch(
 	() => {
 		cancelLoad()
 		src.value = ''
+		oversizedBytes.value = null
 		startObserving()
 	}
 )
 
 watch(coverCompressionSignature, () => {
 	if (!props.coverKind) return
+	oversizedBytes.value = null
 	if (src.value) void load()
 	else {
 		cancelLoad()
@@ -159,4 +183,39 @@ const styleObj = computed<Record<string, string>>(() => {
 .t-cover--D {
 	background-color: var(--bg2);
 }
+
+.t-cover__oversized {
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.3rem;
+	padding: 0.25rem;
+	min-width: 0;
+	color: #172033;
+	text-align: center;
+	font-size: 1.15rem;
+	line-height: 1.3;
+	overflow-wrap: anywhere;
+}
+.t-cover__size { font-variant-numeric: tabular-nums; }
+.t-cover__oversized button {
+	box-sizing: border-box;
+	max-width: 100%;
+	min-width: 0;
+	border: 1px solid #475569;
+	border-radius: 0.4rem;
+	padding: 0.35rem 0.45rem;
+	color: #fff;
+	background: #334155;
+	font: inherit;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	cursor: pointer;
+}
+.t-cover__oversized button:disabled { cursor: wait; }
+.t-cover__oversized button:focus-visible { outline: 2px solid #172033; outline-offset: 2px; }
 </style>

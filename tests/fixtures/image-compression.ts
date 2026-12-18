@@ -18,6 +18,7 @@ import { applyReaderCompressionConfig } from '@/utils/reader-image-quality'
 import { resolveLayout } from '@/views/resolver'
 import ThemeBridge from '@/views/bridge.vue'
 import { useDarkUi } from '@/views/composables/use-dark-ui'
+import imageApi, { CoverTooLargeError } from '@/api/image'
 
 const fixtureManga = { mangaId: 1, mangaName: 'Shared manga', mangaCover: 'manga.webp', updateTime: '2025-01-01' }
 const fixtureChapter = { chapterId: 1, chapterName: 'Shared chapter', chapterCover: 'chapter.webp', updateTime: '2025-02-01' }
@@ -27,8 +28,24 @@ const Library = {
     h(ChapterItem, { item: { ...fixtureChapter, updateTime: new Date(fixtureChapter.updateTime).toLocaleString() } }),
   ]),
 }
+const coverTheme = ref<ShellTheme>('A')
+const coverClicks = ref(0)
+const ProtectedCovers = {
+  render: () => h('div', {
+    class: 'test-protected-covers',
+    style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.8rem', padding: '1.6rem' },
+    'data-clicks': coverClicks.value,
+  }, [901, 902].map(id => h(MangaCard, {
+    item: { ...fixtureManga, mangaId: id, mangaName: 'Large cover ' + id, mangaCover: `cover-${id}.gif` },
+    variant: coverTheme.value,
+    'data-cover-id': id,
+    onClick: () => { coverClicks.value++ },
+  }))),
+}
 const pages: Record<string, Component> = {
   library: Library,
+  protectedCovers: ProtectedCovers,
+  isolatedReader: { render: () => h(ReaderImage, { file: 'isolated-reader.png', lazy: false }) },
   coverSettings: CoverSettings,
   readerAdmin: ReaderSettings,
   reader: { render: () => h('div', [h(ReaderQuality), h(ReaderImage, { file: 'chapter-page.png', lazy: false })]) },
@@ -83,6 +100,24 @@ Object.assign(window, {
   },
   showServerReaderProfile(defaultProfile: string, enabled: number, customWidth: number, customQuality: number) {
     applyReaderCompressionConfig({ defaultProfile, enabled, customWidth, customQuality })
+  },
+  async showProtectedCovers(theme: ShellTheme, dark: boolean) {
+    coverTheme.value = theme
+    preferencesStore.setShellTheme(theme)
+    preferencesStore.setColorTheme(dark ? 'dark' : 'light')
+    preferencesStore.setThemeDColor(dark ? 'dark' : 'blue')
+    current.value = 'protectedCovers'
+  },
+  setCoverConcurrency(concurrency: number) {
+    userConfig.loadCoverConcurrency = concurrency
+  },
+  async requestCover(id: number, again?: boolean) {
+    try {
+      return await imageApi.getCover({ kind: 'manga', id, file: `cover-${id}.gif`, again })
+    } catch (error) {
+      if (error instanceof CoverTooLargeError) return { size: error.size }
+      throw error
+    }
   },
   async showManagement(theme: ShellTheme, section: string, mobile: boolean, dark = true, keepThemeDColor = false) {
     preferencesStore.setShellTheme(theme)

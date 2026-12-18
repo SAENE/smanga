@@ -20,6 +20,12 @@
 					{{ $t('option.compression.cacheLimit') }}
 					<input v-model.number="cacheMaxMB" type="number" required min="64" max="1048576" step="1" />
 				</label>
+				<label>
+					{{ $t('option.compression.maxCoverMB') }}
+					<input v-model.number="maxCoverMB" type="number" required min="0" max="100" step="1"
+						aria-describedby="cover-limit-hint" />
+					<span id="cover-limit-hint">{{ $t('option.compression.maxCoverMBHint') }}</span>
+				</label>
 				<button type="submit" :disabled="!valid || status?.running">{{ $t('option.compression.apply') }}</button>
 			</fieldset>
 		</form>
@@ -85,6 +91,7 @@ const height = ref(720)
 const quality = ref(75)
 const cacheEnabled = ref(true)
 const cacheMaxMB = ref(1024)
+const maxCoverMB = ref(2)
 const preview = ref<CoverPreview>()
 const previewBusy = ref(false)
 const previewError = ref(false)
@@ -93,7 +100,8 @@ const status = ref<CoverCacheStatus>()
 const preset = computed(() => profile.value === 'original' || profile.value === 'custom' ? undefined : coverPresets[profile.value])
 const previewValid = computed(() => profile.value !== 'custom' ||
 	(inIntegerRange(width.value, 160, 1600) && inIntegerRange(height.value, 200, 2400) && inIntegerRange(quality.value, 40, 95)))
-const valid = computed(() => previewValid.value && inIntegerRange(cacheMaxMB.value, 64, 1048576))
+const valid = computed(() => previewValid.value && inIntegerRange(cacheMaxMB.value, 64, 1048576) &&
+	Number.isInteger(maxCoverMB.value) && inIntegerRange(maxCoverMB.value, 0, 100))
 const savings = computed(() => preview.value
 	? Math.round((1 - preview.value.compressedBytes / preview.value.originalBytes) * 100)
 	: 0)
@@ -145,6 +153,7 @@ async function save() {
 		const section = {
 			enabled: Number(enabled.value), profile: profile.value,
 			cacheEnabled: Number(cacheEnabled.value), cacheMaxMB: Number(cacheMaxMB.value),
+			maxCoverMB: Number(maxCoverMB.value),
 			...(profile.value === 'custom' && {
 				maxWidth: Number(width.value), maxHeight: Number(height.value), quality: Number(quality.value),
 			}),
@@ -204,6 +213,7 @@ onMounted(async () => {
 	quality.value = config.quality
 	cacheEnabled.value = config.cacheEnabled !== 0
 	cacheMaxMB.value = config.cacheMaxMB ?? 1024
+	maxCoverMB.value = config.maxCoverMB ?? 2
 	loaded.value = true
 })
 

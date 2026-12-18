@@ -5,6 +5,7 @@ import {Cookies} from '@/utils';
 import useImageStore from '@/store/image';
 import {userConfig} from '@/store';
 import pinia from '@/store/pinia';
+import { sessionStore } from '@/store/session';
 import {
 	createAbortError,
 	isAbortError,
@@ -12,7 +13,7 @@ import {
 	type ScheduledTaskHandle,
 } from '@/utils/request-scheduler';
 import placeholder from '@/assets/s-blue-high.png';
-import { coverCompressionSignature } from '@/utils/cover-compression';
+import { coverCompression, coverCompressionSignature } from '@/utils/cover-compression';
 import type { ReaderImageOptions, ReaderImageProfile } from '@/utils/reader-image-quality';
 
 const img = Axios.create({
@@ -61,6 +62,13 @@ interface CoverGetOptions extends Omit<ImageGetOptions, 'file' | 'profile'> {
 	file?: string;
 	version?: string;
 	cacheOnly?: boolean;
+	force?: boolean;
+}
+
+export class CoverTooLargeError extends Error {
+	constructor(readonly size: number) {
+		super('Cover exceeds the transfer size limit');
+	}
 }
 
 interface ChapterImageRequest {
@@ -81,13 +89,35 @@ interface PendingImageRequest {
 const imageScheduler = new RequestScheduler(
 	Number(userConfig.loadCoverConcurrency) || 1
 );
+const coverScheduler = new RequestScheduler(Number(userConfig.loadCoverConcurrency) || 3);
 const pendingImages = new Map<string, PendingImageRequest>();
+const oversizedCovers = new Map<string, number>();
 
 watch(
 	() => userConfig.loadCoverConcurrency,
-	(concurrency) => imageScheduler.setConcurrency(Number(concurrency)),
+	(concurrency) => {
+		imageScheduler.setConcurrency(Number(concurrency));
+		coverScheduler.setConcurrency(Number(concurrency) || 3);
+	},
 	{immediate: true}
 );
+
+watch([coverCompressionSignature, () => sessionStore.serverKey, () => sessionStore.token], () => {
+	oversizedCovers.clear();
+});
+
+async function responseCoverSize(headers: Record<string, unknown>, data: unknown) {
+	const declaredSize = Number(headers['x-cover-size']);
+	if (Number.isSafeInteger(declaredSize) && declaredSize > 0) return declaredSize;
+	try {
+		const body = data instanceof Blob ? JSON.parse(await data.text()) : data;
+		const size = Number(body?.size);
+		if (Number.isSafeInteger(size) && size > 0) return size;
+	} catch {
+		// A proxy may replace the JSON error body.
+	}
+	return 0;
+}
 
 function waitForRetry(signal: AbortSignal, duration = 200) {
 	return new Promise<void>((resolve, reject) => {
@@ -150,6 +180,8 @@ function getOrCreateImageRequest({
 	file,
 	key = file,
 	coverUrl,
+	oversizedKey,
+	force = false,
 	profile,
 	width,
 	quality,
@@ -157,8 +189,11 @@ function getOrCreateImageRequest({
 	saveCache = true,
 	again = true,
 	priority = 0,
-}: Omit<ImageGetOptions, 'signal'> & {key?: string; coverUrl?: string; chapter?: ChapterImageRequest}) {
-	const existing = pendingImages.get(key);
+}: Omit<ImageGetOptions, 'signal'> & {
+	key?: string; coverUrl?: string; oversizedKey?: string; force?: boolean; chapter?: ChapterImageRequest;
+}) {
+	const requestKey = force ? JSON.stringify(['forced-cover', key]) : key;
+	const existing = pendingImages.get(requestKey);
 	if (existing) {
 		existing.saveCache ||= saveCache;
 		existing.maxAttempts = Math.max(existing.maxAttempts, again ? 2 : 1);
@@ -168,10 +203,13 @@ function getOrCreateImageRequest({
 	}
 
 	let entry!: PendingImageRequest;
-	const handle = imageScheduler.schedule(
+	const scheduler = coverUrl ? coverScheduler : imageScheduler;
+	const handle = scheduler.schedule(
 		async (signal) => {
 			const cached = imageCache.get(key);
 			if (cached) return cached;
+			const oversized = oversizedKey && oversizedCovers.get(oversizedKey);
+			if (!force && typeof oversized === 'number') throw new CoverTooLargeError(oversized);
 
 			for (let attempt = 0; attempt < entry.maxAttempts; attempt++) {
 				if (signal.aborted) throw createAbortError();
@@ -182,6 +220,14 @@ function getOrCreateImageRequest({
 						: await img({data: {file, profile, ...chapter, ...(profile === 'custom' && {width, quality})}, signal});
 					if (signal.aborted) throw createAbortError();
 
+					if (oversizedKey) {
+						const shared = imageCache.get(key);
+						oversizedCovers.delete(oversizedKey);
+						if (shared) {
+							URL.revokeObjectURL(response.data);
+							return shared;
+						}
+					}
 					if (entry.saveCache && response.headers['x-cover-cache'] !== 'stale') {
 						imageCache.set(
 							key,
@@ -194,7 +240,18 @@ function getOrCreateImageRequest({
 					if (signal.aborted || Axios.isCancel(error) || isAbortError(error)) {
 						throw createAbortError();
 					}
-					if (coverUrl && Axios.isAxiosError(error) && [400, 401, 403, 404].includes(error.response?.status ?? 0)) break;
+					if (coverUrl && Axios.isAxiosError(error)) {
+						const status = error.response?.status;
+						if (status === 413 && oversizedKey) {
+							const size = await responseCoverSize(error.response?.headers ?? {}, error.response?.data);
+							if (signal.aborted) throw createAbortError();
+							const shared = imageCache.get(key);
+							if (shared) return shared;
+							oversizedCovers.set(oversizedKey, size);
+							throw new CoverTooLargeError(size);
+						}
+						if ([400, 401, 403, 404, 413].includes(status ?? 0)) break;
+					}
 
 					if (attempt + 1 < entry.maxAttempts) {
 						await waitForRetry(signal);
@@ -208,17 +265,17 @@ function getOrCreateImageRequest({
 	);
 
 	entry = {
-		file: key,
+		file: requestKey,
 		saveCache,
 		maxAttempts: again ? 2 : 1,
 		priority: Number(priority) || 0,
 		consumers: new Set(),
 		handle,
 	};
-	pendingImages.set(key, entry);
+	pendingImages.set(requestKey, entry);
 
 	const cleanup = () => {
-		if (pendingImages.get(key) === entry) pendingImages.delete(key);
+		if (pendingImages.get(requestKey) === entry) pendingImages.delete(requestKey);
 	};
 	handle.promise.then(cleanup, cleanup);
 
@@ -257,18 +314,29 @@ const imageApi = {
 		return consumeImageRequest(entry, signal);
 	},
 
-	async getCover({kind, id, file = '', version, cacheOnly = false, signal, ...options}: CoverGetOptions): Promise<string> {
+	async getCover({kind, id, file = '', version, cacheOnly = false, force = false, signal, ...options}: CoverGetOptions): Promise<string> {
 		const coverId = Number(id);
 		if (!Number.isSafeInteger(coverId) || coverId <= 0) return this.get({file, signal, ...options});
 		if (signal?.aborted) throw createAbortError();
-		const key = JSON.stringify(['cover', kind, coverId, file, version, cacheOnly, kind === 'meta' ? undefined : coverCompressionSignature.value]);
+		const signature = kind === 'meta' ? coverCompression.value?.maxCoverMB ?? 2 : coverCompressionSignature.value;
+		const identity = ['cover', sessionStore.serverKey, sessionStore.userId, kind, coverId, file, version, signature];
+		const oversizedKey = JSON.stringify(identity);
+		const key = JSON.stringify([...identity, cacheOnly]);
 		const cached = imageCache.get(key);
 		if (cached) return cached;
+		const oversized = oversizedCovers.get(oversizedKey);
+		if (!force && oversized !== undefined) throw new CoverTooLargeError(oversized);
+		const query = new URLSearchParams();
+		if (cacheOnly) query.set('cacheOnly', '1');
+		if (force) query.set('force', '1');
 		const entry = getOrCreateImageRequest({
 			file,
 			key,
-			coverUrl: `cover/${kind}/${coverId}${cacheOnly ? '?cacheOnly=1' : ''}`,
+			coverUrl: `cover/${kind}/${coverId}${query.size ? '?' + query.toString() : ''}`,
+			oversizedKey,
+			force,
 			...options,
+			again: options.again ?? false,
 		});
 		return consumeImageRequest(entry, signal);
 	},
