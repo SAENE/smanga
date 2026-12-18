@@ -4,7 +4,8 @@ ARG ALPINE_MIRROR=mirrors.aliyun.com
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 
 RUN sed -i "s|dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories && \
-    npm config set registry "${NPM_REGISTRY}"
+    npm config set registry "${NPM_REGISTRY}" && \
+    apk add --no-cache openssl
 
 FROM base AS prepare
 
@@ -32,6 +33,7 @@ FROM base
 
 ENV S6_SERVICES_GRACETIME=30000 \
     S6_KILL_GRACETIME=60000 \
+    S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
     S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
     S6_SYNC_DISKS=1 \
     LANG=C.UTF-8 \
@@ -55,6 +57,7 @@ RUN apk add --no-cache \
 
 RUN cd /app/adonis && \
     npm ci --omit=dev && \
+    npm run prisma:generate && \
     mkdir cache
 
 RUN addgroup -S smanga -g 918 && \
