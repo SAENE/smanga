@@ -44,6 +44,7 @@ export function useThemeSearchPage() {
   const listStart = ref<HTMLElement | null>(null)
   const { autoPageSize, measurementReady } = useAutoPageSize(listRef, {
     kind: tab, layoutHeader: listStart, useItemEstimate: true, useLayoutViewport: true,
+    minRows: () => tab.value === 'manga' ? 3 : 1,
   })
   const { pageSizes, defaultPageSize } = usePageSize(tab, autoPageSize)
   const { goRead } = useGoRead({ withPageJump: true })

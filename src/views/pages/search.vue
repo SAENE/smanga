@@ -106,6 +106,20 @@ const resultType = computed(() => tab.value === 'manga' ? '漫画' : '章节')
   grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
   gap: 1.2rem 1.8rem;
 }
+@media (max-width: 768px) {
+  .search-grid,
+  .search-page--a .search-grid {
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+    gap: 1.2rem;
+  }
+}
+@media (max-width: 480px) {
+  .search-grid,
+  .search-page--a .search-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.8rem;
+  }
+}
 .search-chapters { display: flex; flex-direction: column; gap: 1rem; margin-bottom: 1.8rem; }
 .search-empty { padding: 6rem 0; text-align: center; color: var(--fg2, #6b7280); }
 </style>

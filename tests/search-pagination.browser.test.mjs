@@ -442,6 +442,53 @@ test('search pagination and state restoration', { timeout: 120_000 }, async t =>
       await waitForSearch(searchManga, text, 'manga', 2, size)
       assert.deepEqual(searchRequestsSince(before), [[text, 'manga', 2, size]])
     })
+
+    await t.test('automatic manga search fills at least three rows without horizontal overflow in every theme', async () => {
+      const measurements = []
+      for (const theme of ['A', 'B', 'D']) {
+        for (const [width, height, expectedColumns] of [
+          [320, 680, 3], [390, 680, 3], [390, 815, 3], [600, 680, 4], [1280, 860, null],
+        ]) {
+          await viewport(width, height)
+          const text = `density-${theme}-${width}-${height}`
+          await showSearch(theme, text, width < 768)
+          await firstResult(searchManga, text + ' manga 1')
+          await delay(250)
+          const request = searchCalls().at(-1)
+          assert.equal(request.searchText, text)
+          assert.equal(request.page, '1')
+          const geometry = await evaluate(`(() => {
+            const grid = document.querySelector('.search-grid')
+            const cards = [...grid.querySelectorAll('.t-manga-card')]
+            const rows = new Map()
+            for (const card of cards) {
+              const top = Math.round(card.getBoundingClientRect().top)
+              rows.set(top, (rows.get(top) ?? 0) + 1)
+            }
+            let port = grid.parentElement
+            while (port && !['auto', 'scroll'].includes(getComputedStyle(port).overflowY)) port = port.parentElement
+            return {
+              cards: cards.length,
+              rows: [...rows.values()],
+              gridOverflow: grid.scrollWidth - grid.clientWidth,
+              scrollOverflow: port ? port.scrollWidth - port.clientWidth : 0,
+              viewportOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            }
+          })()`)
+          const columns = expectedColumns ?? geometry.rows[0]
+          const label = `${theme} ${width}×${height}: ${JSON.stringify(geometry)}`
+          assert.equal(geometry.rows[0], columns, label)
+          assert.ok(columns >= (width >= 768 ? 5 : 3), label)
+          assert.ok(geometry.rows.length >= 3, label)
+          assert.deepEqual(geometry.rows.slice(0, 3), [columns, columns, columns], label)
+          assert.ok(geometry.cards >= 3 * columns, label)
+          assert.equal(geometry.cards, Number(request.pageSize), label)
+          assert.ok(geometry.gridOverflow <= 0 && geometry.scrollOverflow <= 0 && geometry.viewportOverflow <= 0, label)
+          measurements.push(`${theme} ${width}×${height}: ${columns} columns, ${geometry.cards} manga`)
+        }
+      }
+      t.diagnostic(measurements.join('\n'))
+    })
   } catch (error) {
     t.diagnostic(String(error.stack || error))
     throw error
