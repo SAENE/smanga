@@ -1,10 +1,13 @@
+ARG ALPINE_MIRROR=
+ARG NPM_REGISTRY=
+
 FROM node:22-alpine3.22 AS base
 
-ARG ALPINE_MIRROR=mirrors.aliyun.com
-ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG ALPINE_MIRROR
+ARG NPM_REGISTRY
 
-RUN sed -i "s|dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories && \
-    npm config set registry "${NPM_REGISTRY}" && \
+RUN if [ -n "${ALPINE_MIRROR}" ]; then sed -i "s|dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories; fi && \
+    if [ -n "${NPM_REGISTRY}" ]; then npm config set registry "${NPM_REGISTRY}"; fi && \
     apk add --no-cache openssl
 
 FROM base AS prepare
@@ -23,10 +26,12 @@ RUN npm run build
 
 FROM base AS web-builder
 
+ARG NPM_REGISTRY
+
 WORKDIR /smanga-web
 COPY package*.json ./
-RUN sed -i 's|https://registry.npmjs.org|https://registry.npmmirror.com|g' package-lock.json && \
-    npm install
+RUN if [ -n "${NPM_REGISTRY}" ]; then sed -i "s|https://registry.npmjs.org|${NPM_REGISTRY%/}|g" package-lock.json; fi && \
+    npm install --no-audit --no-fund
 COPY . .
 RUN npm run build-docker
 
